@@ -143,9 +143,9 @@ header{display:flex;align-items:center;gap:10px;padding-block:8px 6px;background
     <input id="q" type="search" placeholder="Search: nmot, pvds, lambda, boost…" autocomplete="off" spellcheck="false">
     <div class="presets" id="presetRow"></div>
     <div id="setBox" hidden>
-      <h3 class="sub" id="setHead">Channel sets</h3>
+      <h3 class="sub" id="setHead">Sets from CSV Log</h3>
       <div class="sets" id="setRow"></div>
-      <label class="btn imp"><span id="impLabel">Import channel sets (.json)</span><input id="setFile" type="file" accept=".json,application/json,text/plain" hidden></label>
+      <label class="btn imp"><span id="impLabel">Import CSV Log settings.json</span><input id="setFile" type="file" accept=".json,application/json,text/plain" hidden></label>
     </div>
     <div id="chList"></div>
   </div>
@@ -623,7 +623,22 @@ function lanesFromNames(names){
   order.sort((a,b)=>(a==='rpm'?-1:0)-(b==='rpm'?-1:0));
   return order.map(g=>by.get(g));
 }
-const BUILTIN_SETS=[];
+const BUILTIN_SETS=[
+  ['Jackal · boost, lambda, rail, ti',['nmot_w','pvds_w_msg','pvdr_w_msg','lamsons_w_msg','lamsonb_w_msg','prsoll_w_msg','prist_w_msg','tvldste_w_msg','InjSys_tiInjSum']],
+  ['Jackal · boost, WG control, rl',['nmot_w','pvds_w_msg','pvdr_w_msg','rl_w','lamsons_w_msg','lamsonb_w_msg','tvldste_w_msg','dpwgysog_w','dpwgpusk_w']],
+  ['Jackal · ExhMod, throttle, ignition',['nmot_w','pvds_w_msg','pvdr_w_msg','ExhMod_mfExhBoostUsB1','rl_w','wdk_w_msg','lamsons_w_msg','lamsonb_w_msg','zwoutzyl_w_msg[0]']],
+  ['Jackal 557 · both banks',['nmot_w','pvds_w','pvdr_w','pvdr2_w','lamsons_w','lamsoni_w','lamsons2_w','lamsoni2_w','prsoll_w','prist_w','prsoll2_w','prist2_w']],
+  ['Vehical VAG · both banks, HPFP',['nmot_w','pvds_w_msg','pvdr_w_msg','lamsons_w_msg','lamsonb_w_msg','lamsons2_w_msg','lamsonb2_w_msg','prsoll_w_msg','prist_w_msg','prsoll2_w_msg','prist2_w_msg','dwmsvd_w_msg','dwmsvd2_w_msg','zwoutzyl_w_msg[0]']],
+  ['Vehical VAG · pedal, WG, tans',['nmot_w','AccP_r_VW','pvds_w_msg','pvdr_w_msg','tvldste_w_msg','dpwgysog_w','dpwgpusk_w','tans_msg','zwoutzyl_w_msg[0]']],
+  ['Vehical BMW · torque and limits',['nmot_loc','gangist_msg','Wdk_ist','BMWtchsp_p_Req_uw','pvdr_w','Rf_soll','Rf_max_pldmax','Rf_mdk_max','Mdk_soll','Mdg_max_gs','Mdg_max_gs_plaus','Mdg_max_gs_stat','BMWtqe_st_tq_LimSrc_ul']],
+  ['Vehical BMW · fuel',['nmot_loc','BMWtchsp_p_Req_uw','pvdr_w','Prail_soll','FuPHi_pRail','dwmsvd_w_msg','InjVvG_tiInjPlsMeas[0]']],
+  ['Vehical BMW · lambda, ignition',['nmot_loc','BMWtchsp_p_Req_uw','pvdr_w','lamsons_w_msg','lamsonb_w_msg','Zw_soll']],
+  ['intFlashLogger · load, torque',['Epm_nEng','pvds_w_msg','pvdr_w_msg','TrbCh_ratActPosnB1','rlsol_w_msg','rl_w_msg','milsol_w_msg','Eng_Trq','dwmsvd_w_msg','InjSys_tiInjSum']],
+  ['intFlashLogger · bypass',['nmot_w','pvds_w_msg','pvdr_w_msg','tvldste_w_msg','B_lduv_msg','B_lduv2_msg']],
+  ['MHD · EWG, compressor',['RPM','Boost','Boost target RAM','WGDC 1','Raw pos. EWG','Compressor after P-D','Compressor base','MAF REQ (P corr.)','MAF req. WGDC','Lambda 1','Timing Cyl. 5','Torque act. clutch']],
+  ['MGFlasher · basic',['Engine Speed (RPM)','Boost Pressure: Pre-Throttle Body','Boost Pressure: Target','Fuel: Lambda Actual','Fuel: Trim Short','WG: Control (Final)','Temperature: Air Intake (IAT)']],
+  ['Autotuner · boost',['Engine speed','Boost pressure','Boost pressure setpoint']],
+];
 function allSets(){const imp=ls.get('dh-sets')||[];return imp.map(x=>[x[0],x[1],true]).concat(BUILTIN_SETS)}
 function buildSets(){
   const box=$('#setBox'),row=$('#setRow');row.innerHTML='';
@@ -730,14 +745,14 @@ async function unpack(u){
     return {name:name.split('/').pop(),data:m===0?body:await inflate(body,'deflate-raw')}}
   return {data:u};
 }
-async function loadPayload(payload,name,how){
+async function loadPayload(payload,name,how,noStore){
   const t0=performance.now();
   let text;
   if(/[,;\t].*\n/.test(payload.slice(0,4000))&&!/^[A-Za-z0-9+/=\s_-]+$/.test(payload.slice(0,4000)))text=payload; // plain CSV pasted
   else{const r=await unpack(b64bytes(payload));if(r.name&&name==='log.csv')name=r.name;
     text=decode(r.data.buffer.slice(r.data.byteOffset,r.data.byteOffset+r.data.byteLength))}
   name=name.replace(/\.(gz|zip)$/i,'');
-  const log=parseLog(text,name);setLog(log,false);idb.put({name,text});$('#rescue').hidden=true;
+  const log=parseLog(text,name);setLog(log,false);if(!noStore)idb.put({name,text});$('#rescue').hidden=true;
   toast(`Opened ${how} in ${Math.round(performance.now()-t0)} ms`);
 }
 async function checkHash(){
@@ -803,7 +818,10 @@ addEventListener('keydown',e=>{if(!S.log||e.target.tagName==='INPUT')return;cons
   else if(e.key==='Escape'){if(!$('#sheet').hidden)closeSheet();$('#help').hidden=true}});
 loadSample();
 window.openLogText=(text,name)=>{S.external=true;loadText(String(text),name||'log.csv');return true};
-(async()=>{if(await checkHash())return;if(await checkShared())return;if(S.external)return;const last=await idb.get();if(!S.external&&last&&last.text){try{setLog(parseLog(last.text,last.name),false)}catch(e){}}})();
+/* ---------- embedded log: <script type="text/plain" id="dh-embed" data-name="...">gzip base64</script> ---------- */
+async function checkEmbed(){const el=document.getElementById('dh-embed');const p=el&&(el.textContent||'').trim();if(!p)return false;
+  try{await loadPayload(p,el.dataset.name||'log.csv','embedded',true);return true}catch(e){toast('Embedded log failed: '+e.message);return false}}
+(async()=>{if(await checkEmbed())return;if(await checkHash())return;if(await checkShared())return;if(S.external)return;const last=await idb.get();if(!S.external&&last&&last.text){try{setLog(parseLog(last.text,last.name),false)}catch(e){}}})();
 </script>
 
 </body>

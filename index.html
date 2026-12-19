@@ -93,6 +93,11 @@ header{display:flex;align-items:center;gap:10px;padding-block:8px 6px;background
 .ch.on .a::before{content:"✓ "}
 .ch.flat{opacity:.5}
 .more{color:var(--muted);font-size:13px;padding:10px 0}
+#rangeBox{padding-bottom:8px}
+.rg{display:grid;grid-template-columns:1fr 78px 78px auto;gap:6px;align-items:center;padding:3px 0}
+.rg span{font-family:var(--f-num);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rg input{height:32px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:14px var(--f-num);padding:0 6px;min-width:0}
+.rg .btn{height:32px;padding:0 10px}
 
 #help{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.35);display:flex;align-items:flex-end;justify-content:center}
 #help .card{overflow-y:auto}
@@ -142,6 +147,7 @@ header{display:flex;align-items:center;gap:10px;padding-block:8px 6px;background
     <div class="head"><h2 id="sheetTitle">Channels</h2><button class="btn primary" id="sheetDone" type="button">Done</button></div>
     <input id="q" type="search" placeholder="Search: nmot, pvds, lambda, boost…" autocomplete="off" spellcheck="false">
     <div class="presets" id="presetRow"></div>
+    <div id="rangeBox" hidden></div>
     <div id="setBox" hidden>
       <h3 class="sub" id="setHead">Sets from CSV Log</h3>
       <div class="sets" id="setRow"></div>
@@ -282,10 +288,38 @@ function parseLog(text,name){
   return {name,t:time,cols:out,dt:med,dur:time[k-1]};
 }
 
+/* ---------- saved settings: lanes per platform + fixed Y ranges per channel ----------
+   Order: built-in defaults < newest of (this browser, this page's Claude storage). */
+const DH_DEFAULTS=/*DH_DEFAULTS*/{"t":0,"lanes":{},"ranges":{}}/*END_DH_DEFAULTS*/;
+const SET={t:0,lanes:{},ranges:{}};
+function applySettings(x){if(!x)return;if(x.lanes)Object.assign(SET.lanes,x.lanes);if(x.ranges)SET.ranges=Object.assign({},x.ranges);SET.t=x.t||SET.t}
+applySettings(DH_DEFAULTS);
+(function(){const loc=ls.get('dh-settings');const old=ls.get('dh-lanes');
+  if(loc&&(loc.t||0)>=SET.t)applySettings(loc);else if(old)Object.assign(SET.lanes,old)})();
+let DB=null;
+function storeSettings(){SET.t=Date.now();const v={t:SET.t,lanes:SET.lanes,ranges:SET.ranges};ls.set('dh-settings',v);
+  if(DB){try{DB.doc('settings/viewer').set(JSON.parse(JSON.stringify(v))).catch(()=>{})}catch(e){}}}
+async function initDB(){try{if(!window.claude||!window.claude.use)return;const db=await window.claude.use('db');if(!db)return;DB=db;
+  const snap=await db.doc('settings/viewer').get();
+  if(snap&&snap.exists){const d=snap.data();if((d.t||0)>SET.t){applySettings(JSON.parse(JSON.stringify(d)));ls.set('dh-settings',{t:SET.t,lanes:SET.lanes,ranges:SET.ranges});
+    if(S.log&&!S.sample){const r=restoreLanes();if(r){S.lanes=r;buildLanes()}render()}}}}catch(e){}}
+function fixedRange(c){const r=SET.ranges[c.name];return r&&(r[0]!=null||r[1]!=null)?r:null}
+
 /* ---------- presets ---------- */
 const P=(...a)=>a; const ALL=re=>({all:re});
 const RPM_RE=/^(nmot_w|nmot|nmot_loc|Epm_nEng|RPM|Engine RPM|Engine speed|Engine Speed \(RPM\)|Motordrehzahl)$/i;
 const PRESETS={
+  jackal:{label:'Jackal VAG',test:c=>c.some(x=>x.name==='nmot_w')&&c.some(x=>/^pvdr_w_msg$/.test(x.name))&&c.some(x=>/^(CoEng_nrActGearHem|dpwgpusk_w|dfrm_w_msg)$/.test(x.name)),lanes:[
+    P(/^nmot_w$/,/^(CoEng_nrActGearHem|gangi(_msg)?)$/,/^AccP_r_VW$/,/^wdk_w(_msg)?$/),
+    P(/^pvds_w(_msg)?$/,/^pvdr_w(_msg)?$/),
+    P(/^lamsons_w(_msg)?$/,/^lamsonb_w(_msg)?$/,/^dfrm_w(_msg)?$/),
+    ALL(/^IKCtl_agKnkInt_as8\[\d\]$/),
+    ALL(/^zwoutzyl_w_msg\[\d\]$/),
+    P(/^tvldste_w(_msg)?$/,/^dpwgpusk_w$/,/^dpwgysog_w$/),
+    P(/^prist_w(_msg)?$/,/^prsoll_w(_msg)?$/),
+    P(/^dwmsvd_w(_msg)?$/),
+    P(/^InjSys_tiInjSum$/),
+    P(/^FuelP_pAct$/)]},
   mhd:{label:'BMW MHD',test:c=>c.some(x=>/^RPM$/i.test(x.name))&&c.some(x=>/^Boost/i.test(x.name)),lanes:[
     P(/^RPM$/i,/^Gear$/i),
     P(/^Boost$/i,/^Boost target( RAM)?$/i,/^Boost \(mani\)$/i),
@@ -443,8 +477,9 @@ function drawLane(L,i0,i1,xt,last){
   const pt=6,pb=last?18:5,ph=h-pt-pb,span=S.v1-S.v0;
   const X=v=>(v-S.v0)/span*w;
   // ranges in window
-  const rg=lane.map(ci=>{const a=cols[ci].data;let mn=Infinity,mx=-Infinity;for(let i=i0;i<i1;i++){const v=a[i];if(v<mn)mn=v;if(v>mx)mx=v}return[mn,mx]});
-  L.stats=rg;
+  const st=lane.map(ci=>{const a=cols[ci].data;let mn=Infinity,mx=-Infinity;for(let i=i0;i<i1;i++){const v=a[i];if(v<mn)mn=v;if(v>mx)mx=v}return[mn,mx]});
+  L.stats=st;
+  const rg=lane.map((ci,k)=>{const f=fixedRange(cols[ci]);return f?[f[0]!=null?f[0]:st[k][0],f[1]!=null?f[1]:st[k][1]]:st[k]});
   let gmn=Math.min(...rg.map(r=>r[0])),gmx=Math.max(...rg.map(r=>r[1]));
   const spans=rg.map(r=>Math.max(r[1]-r[0],Math.abs(r[1])*1e-3,1e-9));
   const indep=lane.length>1&&(Math.max(...spans)/Math.min(...spans)>6||rg.some(r=>r[1]<gmn||r[0]>gmx));
@@ -463,9 +498,9 @@ function drawLane(L,i0,i1,xt,last){
     ctx.fillStyle=TOK.panel;ctx.globalAlpha=.8;ctx.fillRect(lx-2,y-12,tw+4,12);ctx.globalAlpha=1;ctx.fillStyle=TOK.muted;ctx.fillText(s,lx,y-6)}
   if(last){ctx.textBaseline='alphabetic';ctx.textAlign='center';for(const v of xt){const x=X(v);if(x<14||x>w-14)continue;ctx.fillText(v.toFixed(span<2?2:span<20?1:0),x,h-4)}ctx.textAlign='left'}
   // series
-  ctx.lineWidth=1.6;ctx.lineJoin='round';
+  ctx.lineWidth=1.6;ctx.lineJoin='round';ctx.save();ctx.beginPath();ctx.rect(0,pt-2,w,ph+4);ctx.clip();
   lane.forEach((ci,k)=>{const c=cols[ci];const r=indep?rg[k]:[gmn,gmx];const Y=mkY(r[0],r[1]);
-    ctx.strokeStyle=COL[k%8];drawSeries(ctx,t,c.data,i0,i1,X,Y,w,c.step)});
+    ctx.strokeStyle=COL[k%8];drawSeries(ctx,t,c.data,i0,i1,X,Y,w,c.step)});ctx.restore();
   // cursor
   if(S.cur!=null&&S.cur>=S.v0&&S.cur<=S.v1){const x=Math.round(X(S.cur))+0.5;
     ctx.strokeStyle=TOK.cursor;ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(x,pt-6);ctx.lineTo(x,pt+ph);ctx.stroke();ctx.setLineDash([]);
@@ -572,10 +607,24 @@ function openSheet(target){S.target=target;$('#sheet').hidden=false;$('#q').valu
   if(typeof target==='number'){const b=document.createElement('button');b.type='button';b.className='btn';b.textContent='Delete lane';
     b.onclick=()=>{S.lanes.splice(target,1);saveLanes();closeSheet()};pr.innerHTML='';pr.appendChild(b);pr.hidden=false}
   else pr.hidden=target!=='presets';
+  buildRanges(typeof target==='number'?target:null);
   $('#setBox').hidden=true;
   if(target==='presets'){$('#sheetTitle').textContent='Presets and sets';S.target=null;buildSets()}
   listCh();
   if(target!=='presets'&&window.innerWidth>=600)$('#q').focus();
+}
+function buildRanges(li){const box=$('#rangeBox');box.innerHTML='';if(li==null||!S.lanes[li]){box.hidden=true;return}
+  const cols=S.log.cols;box.hidden=false;
+  const head=document.createElement('h3');head.className='sub';head.textContent='Y range (empty = auto), kept for next logs';box.appendChild(head);
+  const num=v=>{v=String(v).trim().replace(',','.');return v===''||!NUMRE.test(v)?null:+v};
+  S.lanes[li].forEach(ci=>{const c=cols[ci],f=SET.ranges[c.name]||[null,null];
+    const row=document.createElement('div');row.className='rg';
+    row.innerHTML=`<span title="${esc(c.name)}">${esc(shortName(c.name))}</span><input inputmode="decimal" placeholder="${esc(fmt(c.min))}" aria-label="min"><input inputmode="decimal" placeholder="${esc(fmt(c.max))}" aria-label="max"><button type="button" class="btn">Auto</button>`;
+    const [a,b]=row.querySelectorAll('input');a.value=f[0]??'';b.value=f[1]??'';
+    const upd=()=>{const lo=num(a.value),hi=num(b.value);if(lo==null&&hi==null)delete SET.ranges[c.name];else SET.ranges[c.name]=[lo,hi];storeSettings();render()};
+    a.addEventListener('change',upd);b.addEventListener('change',upd);
+    row.querySelector('button').onclick=()=>{a.value='';b.value='';upd()};
+    box.appendChild(row)});
 }
 function closeSheet(){$('#sheet').hidden=true;buildLanes();render()}
 function listCh(){
@@ -660,8 +709,8 @@ $('#setFile').addEventListener('change',async e=>{const f=e.target.files[0];e.ta
   catch(err){toast('Import failed: '+err.message)}});
 
 /* ---------- lanes persistence per platform ---------- */
-function saveLanes(){if(S.sample)return;const m=ls.get('dh-lanes')||{};m[S.platform]=S.lanes.map(L=>L.map(i=>S.log.cols[i].name));ls.set('dh-lanes',m)}
-function restoreLanes(){const m=ls.get('dh-lanes');const saved=m&&m[S.platform];if(!saved)return null;
+function saveLanes(){if(S.sample)return;SET.lanes[S.platform]=S.lanes.map(L=>L.map(i=>S.log.cols[i].name));storeSettings()}
+function restoreLanes(){const saved=SET.lanes[S.platform];if(!saved)return null;
   const idx=new Map(S.log.cols.map((c,i)=>[c.name,i]));const lanes=saved.map(L=>L.map(n=>idx.get(n)).filter(i=>i!==undefined)).filter(L=>L.length);
   return lanes.length?lanes:null}
 
@@ -821,6 +870,7 @@ window.openLogText=(text,name)=>{S.external=true;loadText(String(text),name||'lo
 /* ---------- embedded log: a text/plain block with id dh-embed and data-name, holding gzip base64 ---------- */
 async function checkEmbed(){const el=document.getElementById('dh-embed');const p=el&&(el.textContent||'').trim();if(!p)return false;
   try{await loadPayload(p,el.dataset.name||'log.csv','embedded',true);return true}catch(e){toast('Embedded log failed: '+e.message);return false}}
+initDB();
 (async()=>{if(await checkEmbed())return;if(await checkHash())return;if(await checkShared())return;if(S.external)return;const last=await idb.get();if(!S.external&&last&&last.text){try{setLog(parseLog(last.text,last.name),false)}catch(e){}}})();
 </script>
 

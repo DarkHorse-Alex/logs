@@ -818,7 +818,7 @@ addEventListener('keydown',e=>{if(!S.log||e.target.tagName==='INPUT')return;cons
   else if(e.key==='Escape'){if(!$('#sheet').hidden)closeSheet();$('#help').hidden=true}});
 loadSample();
 window.openLogText=(text,name)=>{S.external=true;loadText(String(text),name||'log.csv');return true};
-/* ---------- embedded log: <script type="text/plain" id="dh-embed" data-name="...">gzip base64</script> ---------- */
+/* ---------- embedded log: a text/plain block with id dh-embed and data-name, holding gzip base64 ---------- */
 async function checkEmbed(){const el=document.getElementById('dh-embed');const p=el&&(el.textContent||'').trim();if(!p)return false;
   try{await loadPayload(p,el.dataset.name||'log.csv','embedded',true);return true}catch(e){toast('Embedded log failed: '+e.message);return false}}
 (async()=>{if(await checkEmbed())return;if(await checkHash())return;if(await checkShared())return;if(S.external)return;const last=await idb.get();if(!S.external&&last&&last.text){try{setLog(parseLog(last.text,last.name),false)}catch(e){}}})();
